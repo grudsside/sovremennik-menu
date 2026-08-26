@@ -1,0 +1,61 @@
+name: Production backend diagnostic
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/production-backend-diagnostic.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PROJECT_REF: tjibbzfdughhjenumzxo
+    steps:
+      - name: Validate credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -n "$SUPABASE_ACCESS_TOKEN" ]] || { echo 'SUPABASE_ACCESS_TOKEN is missing.' >&2; exit 1; }
+
+      - name: Read production project status
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error \
+            --header "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$PROJECT_REF" \
+            --output /tmp/project.json
+          node <<'NODE'
+          const fs = require('fs');
+          const p = JSON.parse(fs.readFileSync('/tmp/project.json', 'utf8'));
+          const safe = {
+            ref: p.ref || p.id || '',
+            name: p.name || '',
+            status: p.status || '',
+            region: p.region || '',
+            created_at: p.created_at || ''
+          };
+          console.log(JSON.stringify(safe));
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Production Supabase\n\n- Ref: \`${safe.ref}\`\n- Status: **${safe.status || 'UNKNOWN'}**\n- Region: ${safe.region || 'unknown'}\n`);
+          NODE
+          rm -f /tmp/project.json
+
+      - name: Check public project hostname
+        shell: bash
+        run: |
+          set +e
+          if getent ahosts "${PROJECT_REF}.supabase.co" >/tmp/dns.txt 2>/dev/null; then
+            echo 'Public hostname resolves.'
+            echo '- Public hostname: resolves' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Public hostname does not resolve.'
+            echo '- Public hostname: does not resolve' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          rm -f /tmp/dns.txt
